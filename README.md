@@ -1,162 +1,92 @@
-# RENELim: Limit calculation for RENE project
+# RENELim: sterile-neutrino limits for RENE
 
-RENELim computes exclusion limits on sterile neutrino oscillation parameters
-($\sin^2 2\theta_{14}$, $\Delta m^2_{41}$) using reactor antineutrinos detected
-via inverse beta decay (IBD). The analysis targets the Hanbit nuclear power plant
-reactors and the RENE near-detector and is built on top of RooFit.
+RENELim computes exclusion contours on ($\sin^2 2\theta_{14}$, $\Delta m^2_{41}$)
+from reactor antineutrinos detected via inverse beta decay (IBD) in the RENE
+detector at the Hanbit reactors.
 
-## Project structure
+The previous RooFit/RooStats implementation is kept at tag
+[`roofit-legacy`](../../tree/roofit-legacy).
+
+## Method
+
+- **Binned only.** In each true-energy bin the envelope
+  $g(E)=\sum_i f_i\phi_i(E)\,\sigma_\mathrm{IBD}(E)$ is taken as linear and
+  $\int g(E)\sin^2(1.267\,\Delta m^2 L/E)\,dE$ is computed analytically
+  (Si/Ci), so fast oscillation inside a bin is integrated exactly.
+- **Baseline.** For every core, points are sampled in the core (power profile)
+  and the detector volume; pairs are weighted by $1/L^2$. Each core gets its own
+  baseline distribution and $\langle 1/L^2\rangle$.
+- **Templates.** The prediction is linear in $s=\sin^2 2\theta_{14}$:
+  $N = T_0 - s\,D(\Delta m^2_{41})$, where $T_0$ includes standard $\theta_{13}$
+  oscillation and $D$ is the sterile deficit at $s=1$. The
+  $\cos^4\theta_{14}$ factor on the $\theta_{13}$ term is dropped (~1e-6 at 23 m).
+- **Statistical model.** A HistFactory model (`renelim/model.py`, pyhf):
+  sample `reactor` ($T_0$) and sample `deficit` ($-D$, normfactor `s` in [0, 1]);
+  shared nuisances `norm` (normsys) and `escale` (histosys). `renelim/likelihood.py`
+  evaluates the same likelihood in jax with $D$ as an input (tests check it
+  against pyhf), so one compiled function serves every $\Delta m^2_{41}$.
+  $D$ is stored on a log-uniform grid of 2000 points (0.05–10 eV$^2$) and
+  interpolated linearly in $\log\Delta m^2_{41}$; `scripts/check_templates.py`
+  gives the interpolation error (max $\Delta\chi^2 \approx 4\times10^{-3}$ at $s=1$).
+  Fits use Minuit (iminuit) with jax gradients.
+- **Test statistic.**
+  $\Delta\chi^2(s_0,\Delta m^2) = 2\mathrm{NLL}(s_0,\Delta m^2)
+  - \min 2\mathrm{NLL}$ with nuisances profiled. The minimum runs over
+  $s$ and continuous $\Delta m^2_{41}$ (2D) or over $s$ at the same
+  $\Delta m^2_{41}$ (raster).
+- **Minimum over $\Delta m^2_{41}$.** A Gauss–Newton approximation of 2NLL,
+  profiled over $s$ and nuisances, is evaluated on all template points; its
+  best local minima are refined and fitted with Minuit, then Brent with
+  Minuit fits runs over the best basin. A second pass expands around the best
+  fit. `scripts/check_globalmin.py` compares with brute-force Minuit fits.
+- **Asimov scan.** The $\Delta m^2_{41}$ points are chosen adaptively: an
+  interval is split while $\ln s_\mathrm{lim}$ (90% raster) deviates from
+  linear by more than `refine_tol`.
+- **Feldman–Cousins.** Profile construction: toys are thrown at the conditional
+  MLE of the nuisances for each grid point (auxiliary data resampled). Toys are
+  run where the Asimov $\Delta\chi^2_\mathrm{2D}$ is in `fc.window`.
+- **Sensitivity bands.** Null pseudo-experiments; per pseudo-experiment and
+  $\Delta m^2_{41}$, the upper limit with Wilks and FC critical values; band =
+  quantiles. FC critical values outside the window are filled with the nearest
+  value in $s$, and the fraction of limits depending on them is printed.
+
+## Layout
 
 ```
-config.yaml          Main configuration (detector, reactors, physics)
-data/                Physics input tables (flux models, IBD cross section)
-python/
-  Config.py          YAML configuration loader
-  ModelConfig.py     RooFit workspace builder
-scripts/
-  README.md          Detailed usage for input-generation scripts
-  response_gaus.py   Build detector response matrix ROOT files used by binned PDFs
-  baseline_smearing.py  Build baseline-smearing histograms from core/detector geometry
-src/
-  NuOscIBDPdf        Unbinned neutrino oscillation IBD RooFit PDF
-  BinnedNuOscIBDPdf  Binned version with detector response matrix
-test/
-  run_chi2.py        NLL scan and p-value calculation via toy MC
-  show_chi2.py       Visualise limits (3σ/5σ contours)
-  show_energy_spectrum.py  Inspect energy spectrum interactively
-  submit_chi2.py     Dispatch grid scan jobs to a SLURM batch system
+config.yaml              inputs; values marked PLACEHOLDER are not RENE measurements
+data/*.yaml              flux (Huber, Mueller) and IBD cross-section tables
+renelim/physics.py       interpolation and analytic bin integrals
+renelim/geometry.py      baseline distributions
+renelim/response.py      Gaussian prompt-energy response
+renelim/templates.py     T0 and D(dm41) templates
+renelim/model.py         pyhf workspace (reference model)
+renelim/likelihood.py    same likelihood in jax, D(dm41) interpolation
+renelim/stats.py         fits, dm41 profiling, Asimov scan, FC toys
+scripts/                 command-line steps (below)
+tests/                   pytest checks of integrals, response, templates, pyhf model
 ```
 
-See [`src/README.md`](src/README.md) for the mathematical details and API of the
-RooFit PDF classes.
-
-## Initial setup
-
-Install [mamba](https://mamba.readthedocs.io) (or [conda](https://docs.conda.io))
-and create the environment:
+## Running
 
 ```bash
-mamba create -n hep2026.01 -c conda-forge root numpy pandas scipy tqdm pyyaml -y
-mamba activate hep2026.01
+python -m venv --system-site-packages ~/.venvs/renelim
+~/.venvs/renelim/bin/pip install -e '.[test]'
+~/.venvs/renelim/bin/python -m pytest -q tests
+
+P=~/.venvs/renelim/bin/python
+$P scripts/make_templates.py           # results/templates.npz (~3 min)
+$P scripts/check_templates.py          # D(dm41) interpolation error
+$P scripts/scan.py                     # results/scan.npz (Asimov, adaptive dm41)
+mkdir -p results/log
+sbatch -J fc --array=0-199 scripts/slurm.sh fc_job.py 200 --ntoys 500
+sbatch -J pe --array=0-99 scripts/slurm.sh pe_job.py 100 --npe 1000
+$P scripts/plot_contours.py            # results/{templates,fc_crit,contours,bands}.png
+$P scripts/check_globalmin.py          # optional: dm41 minimum vs brute force
 ```
 
-### ROOT runtime notes
+## Known limitations of the test setup
 
-- The scripts in `test/` compile and load C++ classes from `src/` through PyROOT.
-- Run commands from the repository root (`/workspace/renelim`) so relative paths like
-  `python/`, `data/`, and `config.yaml` are resolved correctly.
-
-## Typical analysis workflow
-
-### 1. Generate analysis inputs (`scripts/`)
-
-Before fitting, generate both detector and geometry smearing inputs: run `python scripts/response_gaus.py` to create detector response matrix files (default output includes `data/response_gaus.root`, used by `config.yaml`), and run `python scripts/baseline_smearing.py` to create the baseline-smearing histogram that models finite reactor-core and detector-volume effects.
-
-### 2. Configure
-
-Edit `config.yaml` to match your setup. The file has three main sections:
-
-- **`physics`** – flux model (`huber` or `mueller`) and oscillation parameters
-- **`detectors`** – position, efficiency, number of target protons, response matrix
-- **`reactors`** – Hanbit units 1–6 positions and thermal powers
-
-### 3. Inspect the energy spectrum (debug/validation)
-
-```bash
-python test/show_energy_spectrum.py
-```
-
-Compiles the required ROOT classes on the fly and opens several canvases
-displaying the detector-smeared spectrum. This standalone step is mainly for
-debugging/validation before long scans; press `Enter` to close canvases.
-
-### 4. Run the NLL scan (single point / debug-friendly)
-
-```bash
-mkdir -p results
-python test/run_chi2.py -m 1.0 -n 1000 -o results/result_dm41_1.root --toys 1000
-```
-
-Useful options:
-
-- `-s/--sin14`: comma-separated custom scan points, e.g. `-s 0,0.001,0.01,0.1`
-- `--seed`: random seed for reproducible toy studies
-- `-g/--gui`: display ROOT canvases while running
-
-Use this as a local check or toy study. For production-style exclusion contours,
-use the batch-grid workflow below.
-
-### 5. Batch grid scan (WIP)
-
-To submit a full ($\sin^2 2\theta_{14}$, $\Delta m^2_{41}$) grid to a SLURM
-cluster:
-
-```bash
-python test/submit_chi2.py
-```
-
-This creates the `results/` directory and dispatches jobs defined in
-`test/run_chi2.sbatch`.
-
-### 6. Visualise results from batch outputs (WIP)
-
-```bash
-python test/show_chi2.py
-```
-
-After batch jobs finish, this draws the expected exclusion limits together with
-3σ and 5σ contours from ROOT files matching
-`results/result_*_nSignal_1000.root`.
-
-## Configuration
-
-The default `config.yaml` assumes:
-
-- Hanbit units 1–6 as reactor sources
-- one near detector with a Gaussian response matrix in `data/response_gaus.root`
-- neutrino flux/cross-section tables in `data/*.yaml`
-
-Before long production runs, verify file paths and detector/reactor coordinates in `config.yaml`.
-
-### Physics inputs
-
-| File | Contents |
-|---|---|
-| `data/huber.yaml` | Huber flux for U235, Pu239, Pu241 |
-| `data/mueller.yaml` | Mueller flux for U235, U238, Pu239, Pu241 |
-| `data/ibdxsec.yaml` | IBD cross section |
-
-Select the model via `physics.isotope_flux` and `physics.ibd_xsec` in `config.yaml`.
-
-### Python modules
-
-| Module | Description |
-|---|---|
-| `python/Config.py` | YAML configuration loader (`Config`, `ConfigRENE`). Also provides `loadYamlData()` for reading flux/cross-section tables. |
-| `python/ModelConfig.py` | Builds the full RooFit workspace from a configuration file (`load_model()`). |
-
-### Scripts
-
-Detailed script usage is documented in [`scripts/README.md`](scripts/README.md).
-
-| Script | Summary |
-|---|---|
-| `scripts/response_gaus.py` | Generate Gaussian detector-response matrix ROOT files for binned studies. |
-| `scripts/baseline_smearing.py` | Generate baseline-smearing histograms from reactor/detector geometry assumptions. |
-
-## Reference of original data files
-
-Huber flux (U235, Pu239, Pu241)
-- Paper: https://journals.aps.org/prc/abstract/10.1103/PhysRevC.84.024617
-- Title: Determination of antineutrino spectra from nuclear reactors
-- Authors: Patrick Huber
-
-Mueller flux (U235, U238, Pu239, Pu241)
-- Paper: https://journals.aps.org/prc/abstract/10.1103/PhysRevC.83.054615
-- Title: Improved predictions of reactor antineutrino spectra
-- Authors: Th. A. Mueller et al.
-
-IBD cross section
-- Paper: https://link.springer.com/article/10.1007/JHEP08(2022)212
-- Title: An accurate evaluation of electron (anti-)neutrino scattering on nucleons
-- Authors: Giulia Ricciardi, Natascia Vignaroli & Francesco Vissani
+- No backgrounds; response is Gaussian; detector, efficiency, exposure and
+  systematic sizes are placeholders (see `config.yaml`).
+- No flux-shape (Huber–Mueller covariance) or MC-statistics nuisances yet.
+- Expected sensitivity only (Asimov data and null pseudo-experiments).

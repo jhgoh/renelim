@@ -1,8 +1,8 @@
-#.gitignore
-*.pcm
-*.d
-*.swp
+__pycache__/
 *.pyc
-*.so
-*.root
+*.swp
 *.log
+*.root
+*.npz
+results/
+*.egg-info/
