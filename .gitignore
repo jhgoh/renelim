@@ -5,3 +5,4 @@ __pycache__/
 *.root
 *.npz
 results/
+*.egg-info/

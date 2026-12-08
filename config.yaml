@@ -1,7 +1,8 @@
-## Configuration to run the limit calculator
-## Physics models and constans
+## RENELim configuration
+## Values marked PLACEHOLDER are generic defaults, not RENE measurements.
+
 physics:
-  ## True energy flux spectra
+  ## Reactor flux tables (N_nu per fission per MeV), "file:name"
   isotope_flux:
     U235: "data/mueller.yaml:U235"
     U238: "data/mueller.yaml:U238"
@@ -11,67 +12,84 @@ physics:
     #Pu239: "data/huber.yaml:Pu239"
     #Pu241: "data/huber.yaml:Pu241"
 
-  ## IBD cross section
-  #ibd_xsec: "data/ibdxsec.yaml:high_E"
+  ## Mean energy released per fission [MeV], Ma et al., PRC 88, 014605 (2013)
+  fission_energy:
+    U235: 202.36
+    U238: 205.99
+    Pu239: 211.12
+    Pu241: 214.26
+
+  ## IBD cross section [1e-41 cm^2]
   ibd_xsec: "data/ibdxsec.yaml:low_E"
 
-  ## Oscillation parameters
+  ## Standard oscillation, [value, sigma]
   oscillation:
-    sin12: [0.852, 0.013]  ## sin^2(2theta_12), solar neutrinos, ignored in our tool
-    sin13: [0.085, 0.005] ## sin^2(2theta_13), reactor neutrinos
-    sin23: [0.976, 0.020]  ## sin^2(2theta_23), atmospheric neutrinos, ignored in our tool
-    dm21: [7.53e-5, 1.8e-6] ## delta m^2_21 (eV^2), ignored in our tool
-    dm31: [2.45e-3, 3.0e-5] ## delta m^2_32 (eV^2), Normal ordering
-    delta_cp: [195, 25] ## degree, T2K(2021) and NOvA
+    sin13: [0.085, 0.005]    ## sin^2(2 theta_13)
+    dm31: [2.45e-3, 3.0e-5]  ## Delta m^2_31 [eV^2], normal ordering
 
-  ## Baseline factors
-  baseline: "data/baseline.root:hBaseline"
+## Detector
+detector:
+  name: RENE0
+  position: [20.0, 0.0, -11.36]  ## [m], same frame as reactors. PLACEHOLDER
+  shape:                         ## PLACEHOLDER
+    radius: 0.267                ## [m]
+    length: 1.2                  ## [m]
+    axis: [0.0, 1.0, 0.0]        ## cylinder axis direction
+  efficiency: 0.8                ## PLACEHOLDER
+  n_protons: 2.1e28              ## PLACEHOLDER
+  live_days: 365                 ## PLACEHOLDER
+  ## Gaussian response on prompt energy E_p = E_nu - 0.782 MeV
+  ## sigma(E_p) = sqrt(a^2 E_p + b^2 E_p^2 + c^2), PLACEHOLDER
+  resolution: {a: 0.06, b: 0.01, c: 0.0005}
 
-## Detector configuration
-detectors:
-  - name: RENE0
-    position: [20.0, 0, -11.36] ## Location to be decided
-    efficiency: 0.8 ## To be updated
-    n_protons: 2.1e28 ## To be updated
-    response: "data/response_gaus.root:hResp_ETrue_vs_EReco" ## response matrix TH2D, (x=E_nu, y=E_reco)
+## Core geometry and power profile, shared by all cores. PLACEHOLDER
+core:
+  radius: 1.75    ## [m]
+  height: 3.8     ## [m]
+  axial: cosine   ## flat | cosine
+  radial: quadratic  ## flat | quadratic
 
 ## Reactor configuration
-## Locations are found from Nucler Engineering and Technology 49 (2017) 813-819
-## Thermal power is taken from homepages
+## Locations: Nucl. Eng. Technol. 49 (2017) 813-819; thermal power from operator pages.
+## Position is the core centre.
 reactors:
   - name: Hanbit6
-    position: [0.0, 0.0, 0.0] # [x,y,z] in meters
-    power: 2.815 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [0.0, 0.0, 0.0]
+    power: 2.815  ## [GW_th]
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
   - name: Hanbit5
-    position: [-217.7, -146.7, 0] # [x,y,z] in meters
-    power: 2.815 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [-217.7, -146.7, 0.0]
+    power: 2.815
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
   - name: Hanbit4
-    position: [-408.2, -300.0, 0.0] # [x,y,z] in meters
-    power: 2.815 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [-408.2, -300.0, 0.0]
+    power: 2.815
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
   - name: Hanbit3
-    position: [-616.8, -454.4, 0.0] # [x,y,z] in meters
-    power: 2.815 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [-616.8, -454.4, 0.0]
+    power: 2.815
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
   - name: Hanbit2
-    position: [-816.4, -597.2, 0.0] # [x,y,z] in meters
-    power: 2.775 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [-816.4, -597.2, 0.0]
+    power: 2.775
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
   - name: Hanbit1
-    position: [-1034.1, -750.0, 0.0] # [x,y,z] in meters
-    power: 2.775 # Thermal power in GW
-    elements:
-      name: [U235, U238, Pu239, Pu241]
-      fraction: [0.58, 0.08, 0.30, 0.04]
+    position: [-1034.1, -750.0, 0.0]
+    power: 2.775
+    fractions: {U235: 0.58, U238: 0.08, Pu239: 0.30, Pu241: 0.04}
+
+## Binning and scan grid
+binning:
+  true_energy: {min: 2.0, max: 8.0, width: 0.025}   ## E_nu [MeV], flux table range
+  prompt_energy: {min: 1.6, max: 7.0, width: 0.1}   ## E_p [MeV]
+  baseline_samples: 200000
+  baseline_bin: 0.02                                ## [m]
+
+scan:
+  dm41: {min: 0.05, max: 10.0, n: 40, log: true}    ## [eV^2]
+  sin14: {min: 0.002, max: 1.0, n: 25, log: true}   ## sin^2(2 theta_14), plus 0
+
+## Systematics. PLACEHOLDER sizes
+systematics:
+  norm: 0.05      ## common normalisation (flux, efficiency, protons)
+  escale: 0.01    ## relative prompt-energy scale
