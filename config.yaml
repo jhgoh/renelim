@@ -85,9 +85,19 @@ binning:
   baseline_samples: 200000
   baseline_bin: 0.02                                ## [m]
 
+templates:
+  dm41: {min: 0.05, max: 10.0, n: 2000, log: true}  ## [eV^2] D(dm41) grid, linear in log dm between
+                                                    ## points; also the dm41 parameter range
+
 scan:
-  dm41: {min: 0.05, max: 10.0, n: 40, log: true}    ## [eV^2]
+  dm41: {min: 0.05, max: 10.0, n: 21, log: true}    ## starting grid of the adaptive Asimov scan
+  refine_tol: 0.02    ## split while |ln s_lim(mid) - mean ln s_lim(ends)| > this
+  max_points: 200
   sin14: {min: 0.002, max: 1.0, n: 25, log: true}   ## sin^2(2 theta_14), plus 0
+  candidates: 3       ## local minima refined when profiling dm41
+
+fc:
+  window: [0.0, 30.0] ## toys where the Asimov 2D dchi2 lies in this range
 
 ## Systematics. PLACEHOLDER sizes
 systematics:

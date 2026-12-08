@@ -1,8 +1,9 @@
-"""pyhf workspaces, one per Delta m^2_41 grid point.
+"""pyhf workspace for one Delta m^2_41.
 
 Samples: "reactor" = T0, "deficit" = -D(dm41) scaled by normfactor "s".
 The deficit sample is negative by construction; the total T0 - s D stays
-positive for s in [0, 1].
+positive for s in [0, 1]. renelim.likelihood evaluates the same likelihood
+with D(dm41) as an input; tests/ check that the two agree.
 """
 import pyhf
 
@@ -17,8 +18,8 @@ def _modifiers(up, dn, norm):
     ]
 
 
-def make_spec(tpl, idm, norm):
-    T0, D = tpl["T0"], tpl["D"][:, idm]
+def make_spec(T0, D, norm):
+    """T0, D: (3, nreco) arrays ordered nominal, escale up, escale down."""
     poi = {"name": POI, "type": "normfactor", "data": None}
     return {
         "channels": [{
@@ -34,10 +35,5 @@ def make_spec(tpl, idm, norm):
     }
 
 
-def make_models(tpl, norm):
-    """pyhf models over the dm41 grid, all with the same parameter order."""
-    models = [pyhf.Model(make_spec(tpl, i, norm), poi_name=POI, validate=False)
-              for i in range(len(tpl["dm41"]))]
-    names = models[0].config.par_order
-    assert all(m.config.par_order == names for m in models)
-    return models
+def make_model(T0, D, norm):
+    return pyhf.Model(make_spec(T0, D, norm), poi_name=POI, validate=False)

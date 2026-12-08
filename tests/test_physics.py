@@ -15,7 +15,8 @@ def cfg():
 
 @pytest.fixture(scope="module")
 def tpl(cfg):
-    return build_templates(cfg)
+    small = dict(cfg, templates={"dm41": dict(cfg["templates"]["dm41"], n=41)})
+    return build_templates(small)
 
 
 @pytest.mark.parametrize("k", [0.0, 0.5, 5.0, 60.0, 300.0, 3000.0, 2.0e4])
@@ -71,14 +72,39 @@ def test_high_dm_averages_to_half(tpl):
     assert frac == pytest.approx(0.5, abs=0.01)
 
 
-def test_pyhf_expected_matches_templates(tpl):
-    from renelim.model import make_models
-    models = make_models(tpl, 0.05)
-    for idm in (0, len(models) // 2, len(models) - 1):
-        m = models[idm]
-        for s in (0.0, 0.1, 1.0):
-            pars = m.config.suggested_init()
-            pars[m.config.poi_index] = s
-            exp = m.expected_actualdata(pars)
-            ref = tpl["T0"][0] - s * tpl["D"][0, idm]
-            assert np.allclose(exp, ref, rtol=1e-10)
+@pytest.mark.parametrize("idm", [0, 20, 40])
+def test_likelihood_matches_pyhf(tpl, idm):
+    """jax 2NLL and expected rates equal the pyhf model, inside and outside
+    |alpha| < 1 (code4 / code4p polynomial and extrapolation regions)."""
+    from renelim import likelihood as lk
+    from renelim.model import make_model
+    D = tpl["D"][:, idm]
+    m = make_model(tpl["T0"], D, 0.05)
+    assert tuple(m.config.par_order) == lk.PAR_NAMES
+    nc = (1.05, 0.95, lk.code4_coeffs(1.05, 0.95))
+    rng = np.random.default_rng(idm)
+    for p in ([0.0, 0.0, 0.0], [0.3, 0.1, -0.4], [1.7, 0.5, -2.2], [-1.3, 1.0, 1.4]):
+        p = np.array(p)
+        assert np.allclose(lk.f_expected(p, tpl["T0"], D, nc), m.expected_actualdata(p), rtol=1e-12)
+        n = rng.poisson(m.expected_actualdata(p)).astype(float)
+        aux = rng.normal(size=2)
+        ref = -2 * float(m.logpdf(p, np.concatenate([n, aux]))[0])
+        assert float(lk.f_twice_nll(p, n, aux, tpl["T0"], D, nc)) == pytest.approx(ref, rel=1e-12)
+
+
+def test_template_interpolation_hits_grid(tpl):
+    from renelim.likelihood import TemplateSet
+    ts = TemplateSet(tpl)
+    for i in (0, 7, 40):
+        assert np.allclose(ts.D_at(ts.dm[i]), tpl["D"][:, i], rtol=1e-10)
+
+
+def test_global_min_not_above_grid_fits(tpl):
+    """dm41-profiled minimum is at least as low as Minuit fits on the grid."""
+    from renelim.stats import Analysis
+    A = Analysis(tpl, 0.05)
+    rng = np.random.default_rng(1)
+    for s0, dm in ((0.0, 1.0), (0.03, 1.0), (0.3, 0.2)):
+        x = A.sample(np.array([0.0, s0, 0.0]), dm, 1, rng)[0]
+        F = min(A.fit(x, d)[0] for d in A.tset.dm)
+        assert A.global_min(x)[0] <= F + 1e-3

@@ -7,7 +7,7 @@ name = "renelim"
 version = "0.1.0"
 description = "Sterile-neutrino oscillation limits for RENE"
 requires-python = ">=3.9"
-dependencies = ["numpy", "scipy", "pyyaml", "pyhf>=0.7", "iminuit", "matplotlib"]
+dependencies = ["numpy", "scipy", "pyyaml", "pyhf>=0.8", "iminuit", "jax", "matplotlib"]
 
 [project.optional-dependencies]
 test = ["pytest"]

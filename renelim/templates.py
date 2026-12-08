@@ -64,32 +64,41 @@ class CoreSpectra:
         return self.wL @ osc_bin_integrals(self.true_edges, self.g_edges, k)
 
 
+class DeficitTemplates:
+    """Cores, response and theta13 reference spectrum; D(dm41) on demand."""
+
+    def __init__(self, cfg):
+        bcfg = cfg["binning"]
+        self.true_edges = make_edges(bcfg["true_energy"])
+        self.reco_edges = make_edges(bcfg["prompt_energy"])
+        res = cfg["detector"]["resolution"]
+        es = cfg["systematics"]["escale"]
+        self.resp = np.stack([gaussian_response(self.true_edges, self.reco_edges, res, e)
+                              for e in (0.0, +es, -es)])  # nominal, up, down
+        self.cores = [CoreSpectra(cfg, r, self.true_edges, seed=i + 1)
+                      for i, r in enumerate(cfg["reactors"])]
+
+    def D(self, dm41):
+        """(3, len(dm41), nreco) deficit templates at s = 1."""
+        d_true = np.stack([sum(c.K * c.osc(dm) for c in self.cores) for dm in dm41])
+        return np.einsum("vrb,mb->vmr", self.resp, d_true)
+
+
 def build_templates(cfg):
-    bcfg = cfg["binning"]
-    true_edges = make_edges(bcfg["true_energy"])
-    reco_edges = make_edges(bcfg["prompt_energy"])
-    dm41 = make_grid(cfg["scan"]["dm41"])
-    sin14 = np.concatenate([[0.0], make_grid(cfg["scan"]["sin14"])])
+    dm41 = make_grid(cfg["templates"]["dm41"])
     s13 = cfg["physics"]["oscillation"]["sin13"][0]
     dm31 = cfg["physics"]["oscillation"]["dm31"][0]
-
-    res = cfg["detector"]["resolution"]
-    es = cfg["systematics"]["escale"]
-    resp = np.stack([gaussian_response(true_edges, reco_edges, res, e)
-                     for e in (0.0, +es, -es)])  # nominal, up, down
-
-    cores = [CoreSpectra(cfg, r, true_edges, seed=i + 1)
-             for i, r in enumerate(cfg["reactors"])]
+    dt = DeficitTemplates(cfg)
+    cores, resp = dt.cores, dt.resp
+    true_edges, reco_edges = dt.true_edges, dt.reco_edges
 
     t0_true = sum(c.K * (c.G - s13 * c.osc(dm31)) for c in cores)
-    d_true = np.stack([sum(c.K * c.osc(dm) for c in cores) for dm in dm41])
-
     T0 = np.einsum("vrb,b->vr", resp, t0_true)
-    D = np.einsum("vrb,mb->vmr", resp, d_true)
+    D = dt.D(dm41)
 
     return {
         "true_edges": true_edges, "reco_edges": reco_edges,
-        "dm41": dm41, "sin14": sin14,
+        "dm41": dm41,
         "T0": T0, "D": D,
         "core_names": np.array([c.name for c in cores]),
         "core_events_true": np.array([c.K * c.G.sum() for c in cores]),

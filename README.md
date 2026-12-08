@@ -20,19 +20,35 @@ The previous RooFit/RooStats implementation is kept at tag
   $N = T_0 - s\,D(\Delta m^2_{41})$, where $T_0$ includes standard $\theta_{13}$
   oscillation and $D$ is the sterile deficit at $s=1$. The
   $\cos^4\theta_{14}$ factor on the $\theta_{13}$ term is dropped (~1e-6 at 23 m).
-- **Statistical model.** One pyhf (HistFactory) workspace per
-  $\Delta m^2_{41}$ grid point: sample `reactor` ($T_0$) and sample `deficit`
-  ($-D$, normfactor `s` in [0, 1]); shared nuisances `norm` (normsys) and
-  `escale` (histosys). Fits use Minuit.
+- **Statistical model.** A HistFactory model (`renelim/model.py`, pyhf):
+  sample `reactor` ($T_0$) and sample `deficit` ($-D$, normfactor `s` in [0, 1]);
+  shared nuisances `norm` (normsys) and `escale` (histosys). `renelim/likelihood.py`
+  evaluates the same likelihood in jax with $D$ as an input (tests check it
+  against pyhf), so one compiled function serves every $\Delta m^2_{41}$.
+  $D$ is stored on a log-uniform grid of 2000 points (0.05–10 eV$^2$) and
+  interpolated linearly in $\log\Delta m^2_{41}$; `scripts/check_templates.py`
+  gives the interpolation error (max $\Delta\chi^2 \approx 4\times10^{-3}$ at $s=1$).
+  Fits use Minuit (iminuit) with jax gradients.
 - **Test statistic.**
-  $\Delta\chi^2(s_0,\Delta m^2_i) = 2\mathrm{NLL}(s_0,\Delta m^2_i)
-  - \min_j 2\mathrm{NLL}(\hat s,\Delta m^2_j)$ with nuisances profiled.
-  The minimum runs over the whole $\Delta m^2_{41}$ grid (2D) or over the same
-  $\Delta m^2_i$ only (raster).
+  $\Delta\chi^2(s_0,\Delta m^2) = 2\mathrm{NLL}(s_0,\Delta m^2)
+  - \min 2\mathrm{NLL}$ with nuisances profiled. The minimum runs over
+  $s$ and continuous $\Delta m^2_{41}$ (2D) or over $s$ at the same
+  $\Delta m^2_{41}$ (raster).
+- **Minimum over $\Delta m^2_{41}$.** A Gauss–Newton approximation of 2NLL,
+  profiled over $s$ and nuisances, is evaluated on all template points; its
+  best local minima are refined and fitted with Minuit, then Brent with
+  Minuit fits runs over the best basin. A second pass expands around the best
+  fit. `scripts/check_globalmin.py` compares with brute-force Minuit fits.
+- **Asimov scan.** The $\Delta m^2_{41}$ points are chosen adaptively: an
+  interval is split while $\ln s_\mathrm{lim}$ (90% raster) deviates from
+  linear by more than `refine_tol`.
 - **Feldman–Cousins.** Profile construction: toys are thrown at the conditional
   MLE of the nuisances for each grid point (auxiliary data resampled). Toys are
-  run only where the Asimov $\Delta\chi^2_\mathrm{2D}$ is in [0.5, 25]; points
-  below are allowed and points above excluded without toys.
+  run where the Asimov $\Delta\chi^2_\mathrm{2D}$ is in `fc.window`.
+- **Sensitivity bands.** Null pseudo-experiments; per pseudo-experiment and
+  $\Delta m^2_{41}$, the upper limit with Wilks and FC critical values; band =
+  quantiles. FC critical values outside the window are filled with the nearest
+  value in $s$, and the fraction of limits depending on them is printed.
 
 ## Layout
 
@@ -43,8 +59,9 @@ renelim/physics.py       interpolation and analytic bin integrals
 renelim/geometry.py      baseline distributions
 renelim/response.py      Gaussian prompt-energy response
 renelim/templates.py     T0 and D(dm41) templates
-renelim/model.py         pyhf workspaces
-renelim/stats.py         fits, grid scan, FC toys
+renelim/model.py         pyhf workspace (reference model)
+renelim/likelihood.py    same likelihood in jax, D(dm41) interpolation
+renelim/stats.py         fits, dm41 profiling, Asimov scan, FC toys
 scripts/                 command-line steps (below)
 tests/                   pytest checks of integrals, response, templates, pyhf model
 ```
@@ -57,11 +74,14 @@ python -m venv --system-site-packages ~/.venvs/renelim
 ~/.venvs/renelim/bin/python -m pytest -q tests
 
 P=~/.venvs/renelim/bin/python
-$P scripts/make_templates.py           # results/templates.npz
-$P scripts/scan.py                     # results/scan.npz (Asimov, s = 0)
-mkdir -p results/fc/log
-sbatch --array=0-149 scripts/fc_submit.sh 150 500   # FC toys on slurm
-$P scripts/plot_contours.py            # results/{templates,fc_crit,contours}.png
+$P scripts/make_templates.py           # results/templates.npz (~3 min)
+$P scripts/check_templates.py          # D(dm41) interpolation error
+$P scripts/scan.py                     # results/scan.npz (Asimov, adaptive dm41)
+mkdir -p results/log
+sbatch -J fc --array=0-199 scripts/slurm.sh fc_job.py 200 --ntoys 500
+sbatch -J pe --array=0-99 scripts/slurm.sh pe_job.py 100 --npe 1000
+$P scripts/plot_contours.py            # results/{templates,fc_crit,contours,bands}.png
+$P scripts/check_globalmin.py          # optional: dm41 minimum vs brute force
 ```
 
 ## Known limitations of the test setup
@@ -69,6 +89,4 @@ $P scripts/plot_contours.py            # results/{templates,fc_crit,contours}.pn
 - No backgrounds; response is Gaussian; detector, efficiency, exposure and
   systematic sizes are placeholders (see `config.yaml`).
 - No flux-shape (Huber–Mueller covariance) or MC-statistics nuisances yet.
-- The $\Delta m^2_{41}$ grid spacing (40 points over 0.05–10 eV$^2$) is not yet
-  checked for convergence.
-- Expected sensitivity only (Asimov data at $s=0$).
+- Expected sensitivity only (Asimov data and null pseudo-experiments).
