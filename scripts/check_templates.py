@@ -11,8 +11,7 @@ import argparse
 import numpy as np
 
 from renelim.config import load_config
-from renelim.likelihood import TemplateSet
-from renelim.templates import DeficitTemplates, load_templates
+from renelim.templates import DeficitTemplates, TemplateSet, load_templates
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("-c", "--config", default="config.yaml")
