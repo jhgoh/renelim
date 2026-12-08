@@ -74,7 +74,7 @@ def test_high_dm_averages_to_half(tpl):
 
 @pytest.mark.parametrize("idm", [0, 20, 40])
 def test_likelihood_matches_pyhf(tpl, idm):
-    """jax 2NLL and expected rates equal the pyhf model, inside and outside
+    """2NLL and expected rates equal the pyhf model, inside and outside
     |alpha| < 1 (code4 / code4p polynomial and extrapolation regions)."""
     from renelim import likelihood as lk
     from renelim.model import make_model
@@ -85,11 +85,27 @@ def test_likelihood_matches_pyhf(tpl, idm):
     rng = np.random.default_rng(idm)
     for p in ([0.0, 0.0, 0.0], [0.3, 0.1, -0.4], [1.7, 0.5, -2.2], [-1.3, 1.0, 1.4]):
         p = np.array(p)
-        assert np.allclose(lk.f_expected(p, tpl["T0"], D, nc), m.expected_actualdata(p), rtol=1e-12)
+        assert np.allclose(lk.expected(p, tpl["T0"], D, nc), m.expected_actualdata(p), rtol=1e-12)
         n = rng.poisson(m.expected_actualdata(p)).astype(float)
         aux = rng.normal(size=2)
         ref = -2 * float(m.logpdf(p, np.concatenate([n, aux]))[0])
-        assert float(lk.f_twice_nll(p, n, aux, tpl["T0"], D, nc)) == pytest.approx(ref, rel=1e-12)
+        assert lk.twice_nll(p, n, aux, tpl["T0"], D, nc) == pytest.approx(ref, rel=1e-12)
+
+
+@pytest.mark.parametrize("p", [[0.3, 0.1, -0.4], [1.7, 0.5, -2.2], [-1.3, 0.9, 1.4], [0.0, 0.0, 0.0]])
+def test_likelihood_gradient(tpl, p):
+    """Analytic gradient against central differences."""
+    from renelim import likelihood as lk
+    D = tpl["D"][:, 20]
+    nc = (1.05, 0.95, lk.code4_coeffs(1.05, 0.95))
+    n = np.random.default_rng(2).poisson(tpl["T0"][0]).astype(float)
+    aux = np.array([0.3, -0.5])
+    p = np.array(p)
+    _, g = lk.twice_nll_grad(p, n, aux, tpl["T0"], D, nc)
+    h = 1e-6
+    num = [(lk.twice_nll(p + h * e, n, aux, tpl["T0"], D, nc)
+            - lk.twice_nll(p - h * e, n, aux, tpl["T0"], D, nc)) / (2 * h) for e in np.eye(3)]
+    assert np.allclose(g, num, rtol=1e-5, atol=1e-4)
 
 
 def test_template_interpolation_hits_grid(tpl):

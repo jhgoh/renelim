@@ -4,20 +4,17 @@ Same model and conventions as the pyhf workspace (pyhf 0.8 defaults):
   rate  = f_norm(b) * [ (T0 + h(a; T0)) + s * (-D + h(a; -D)) ]
   2NLL  = -2 [ sum_bins Pois(n | rate) + sum_{a,b} Gaus(aux | par, 1) ]
 with h the code4p histosys delta (escale, a) and f_norm the code4 normsys
-factor (norm, b). Writing it in jax with the templates as arguments lets
-one compiled function serve every dm41, so dm41 can be profiled
-continuously. Parameter order: escale, s, norm (as in pyhf).
+factor (norm, b). Taking the templates as arguments lets one function serve
+every dm41, so dm41 can be profiled continuously; tests check it against the
+pyhf model. Gradients are analytic. Parameter order: escale, s, norm (as in pyhf).
 """
-import jax
-
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp  # noqa: E402
-import numpy as np  # noqa: E402
-from jax.scipy.special import gammaln  # noqa: E402
+import numpy as np
+from scipy.special import gammaln
 
 PAR_NAMES = ("escale", "s", "norm")
 IES, IS, INORM = 0, 1, 2
 BOUNDS = ((-5.0, 5.0), (0.0, 1.0), (-5.0, 5.0))
+LOG_2PI = np.log(2.0 * np.pi)
 
 _A_INV = np.array([
     [15 / 16, -15 / 16, -7 / 16, -7 / 16, 1 / 16, -1 / 16],
@@ -36,42 +33,73 @@ def code4_coeffs(hi, lo):
     return _A_INV @ b
 
 
-def code4(b, hi, lo, c, xp=jnp):
-    poly = 1.0 + sum(c[i] * b ** (i + 1) for i in range(6))
-    return xp.where(b >= 1, hi ** b, xp.where(b > -1, poly, lo ** (-b)))
+def code4(b, hi, lo, c):
+    """normsys factor and its derivative in b (pyhf code4)."""
+    if b >= 1:
+        f = hi ** b
+        return f, f * np.log(hi)
+    if b > -1:
+        f = 1.0 + sum(c[i] * b ** (i + 1) for i in range(6))
+        return f, sum((i + 1) * c[i] * b ** i for i in range(6))
+    f = lo ** (-b)
+    return f, -f * np.log(lo)
 
 
-def code4p(a, nom, up, dn, xp=jnp):
-    """Additive histosys delta, pyhf code4p."""
+def code4p(a, nom, up, dn):
+    """Additive histosys delta and its derivative in a (pyhf code4p)."""
     du, dd = up - nom, nom - dn
+    if a > 1:
+        return a * du, du
+    if a < -1:
+        return a * dd, dd
     S, A = 0.5 * (du + dd), 0.0625 * (du - dd)
     a2 = a * a
-    inner = a * S + a2 * (a2 * (3 * a2 - 10) + 15) * A
-    return xp.where(a > 1, a * du, xp.where(a < -1, a * dd, inner))
+    return (a * S + a2 * (a2 * (3 * a2 - 10) + 15) * A,
+            S + a * (a2 * (18 * a2 - 40) + 30) * A)
+
+
+def _parts(p, T0, D, nc):
+    a, s, b = p[IES], p[IS], p[INORM]
+    hr, dhr = code4p(a, T0[0], T0[1], T0[2])
+    hd, dhd = code4p(a, -D[0], -D[1], -D[2])
+    f, df = code4(b, *nc)
+    reac, defi = T0[0] + hr, -D[0] + hd
+    return f, df, reac, defi, dhr, dhd, s
 
 
 def expected(p, T0, D, nc):
-    """nc = (hi, lo, code4 coefficients) of the norm modifier."""
-    a, s, b = p[IES], p[IS], p[INORM]
-    reac = T0[0] + code4p(a, T0[0], T0[1], T0[2])
-    defi = -D[0] + code4p(a, -D[0], -D[1], -D[2])
-    return code4(b, nc[0], nc[1], nc[2]) * (reac + s * defi)
+    """Expected main-channel rates; nc = (hi, lo, code4 coefficients) of norm."""
+    f, _, reac, defi, _, _, s = _parts(p, T0, D, nc)
+    return f * (reac + s * defi)
+
+
+def twice_nll_grad(p, n, aux, T0, D, nc):
+    """2NLL (pyhf -2 logpdf, constants included) and its gradient."""
+    f, df, reac, defi, dhr, dhd, s = _parts(p, T0, D, nc)
+    base = reac + s * defi
+    lam = f * base
+    nuis = np.array([p[IES], p[INORM]])
+    main = np.sum(n * np.log(lam) - lam - gammaln(n + 1.0))
+    cons = np.sum(-0.5 * (aux - nuis) ** 2) - LOG_2PI
+    r = 2.0 * (1.0 - n / lam)
+    grad = np.array([
+        np.sum(r * f * (dhr + s * dhd)) + 2.0 * (nuis[0] - aux[0]),
+        np.sum(r * f * defi),
+        np.sum(r * df * base) + 2.0 * (nuis[1] - aux[1]),
+    ])
+    return -2.0 * (main + cons), grad
 
 
 def twice_nll(p, n, aux, T0, D, nc):
-    lam = expected(p, T0, D, nc)
-    main = jnp.sum(n * jnp.log(lam) - lam - gammaln(n + 1.0))
-    nuis = jnp.stack([p[IES], p[INORM]])
-    cons = jnp.sum(-0.5 * (aux - nuis) ** 2 - 0.5 * jnp.log(2 * jnp.pi))
-    return -2.0 * (main + cons)
+    return twice_nll_grad(p, n, aux, T0, D, nc)[0]
 
 
-f_twice_nll = jax.jit(twice_nll)
-g_twice_nll = jax.jit(jax.grad(twice_nll))
-f_expected = jax.jit(expected)
-# d expected / d (escale, norm) at s = 0 (independent of D there)
-j_nuis = jax.jit(jax.jacfwd(lambda q, T0, D, nc: expected(
-    jnp.stack([q[0], 0.0, q[1]]), T0, D, nc)))
+def jac_nuis_s0(q, T0, nc):
+    """d expected / d (escale, norm) at s = 0, shape (nreco, 2)."""
+    a, b = q
+    hr, dhr = code4p(a, T0[0], T0[1], T0[2])
+    f, df = code4(b, *nc)
+    return np.stack([f * dhr, df * (T0[0] + hr)], axis=1)
 
 
 class TemplateSet:

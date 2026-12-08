@@ -34,8 +34,7 @@ class Analysis:
 
     # ---------------- model
     def expected(self, pars, dm):
-        return np.asarray(lk.f_expected(np.asarray(pars, float), self.T0,
-                                        self.tset.D_at(dm), self.nc))
+        return lk.expected(np.asarray(pars, float), self.T0, self.tset.D_at(dm), self.nc)
 
     def asimov(self, s=0.0, dm=1.0):
         pars = np.array([0.0, s, 0.0])
@@ -51,8 +50,16 @@ class Analysis:
     # ---------------- Minuit fits
     def _migrad(self, data, D, x0, fix_s, strategy):
         n, aux = data
-        f = lambda x: float(lk.f_twice_nll(x, n, aux, self.T0, D, self.nc))  # noqa: E731
-        g = lambda x: np.asarray(lk.g_twice_nll(x, n, aux, self.T0, D, self.nc))  # noqa: E731
+        cache = {}
+
+        def eval_(x):
+            key = tuple(x)
+            if key not in cache:
+                cache.clear()
+                cache[key] = lk.twice_nll_grad(np.asarray(x, float), n, aux, self.T0, D, self.nc)
+            return cache[key]
+        f = lambda x: eval_(x)[0]  # noqa: E731
+        g = lambda x: eval_(x)[1]  # noqa: E731
         m = Minuit(f, np.asarray(x0, float), grad=g, name=lk.PAR_NAMES)
         m.errordef = Minuit.LEAST_SQUARES
         m.limits = lk.BOUNDS
@@ -87,10 +94,10 @@ class Analysis:
         n, aux = data
         a0, b0 = pars0[lk.IES], pars0[lk.INORM]
         lam0 = self.expected([a0, 0.0, b0], self.tset.dm[0])
-        Jn = np.asarray(lk.j_nuis(np.array([a0, b0]), self.T0, self.tset.D[:, 0], self.nc))  # (nr, 2)
+        Jn = lk.jac_nuis_s0((a0, b0), self.T0, self.nc)  # (nr, 2)
         w = 1.0 / (lam0 if lam_w is None else lam_w)
         r = n - lam0
-        f = float(lk.code4(b0, *self.nc, xp=np))
+        f = lk.code4(b0, *self.nc)[0]
         Hnn = 2.0 * (Jn.T * w) @ Jn + 2.0 * np.eye(2)
         gn = -2.0 * (Jn.T @ (w * r)) + 2.0 * (np.array([a0, b0]) - aux)
         Hinv = np.linalg.inv(Hnn)
@@ -100,7 +107,7 @@ class Analysis:
     def _screen(self, st, D):
         """Approximate 2NLL drop from the s = 0 fit, profiled over s and nuisances,
         for deficit templates D (3, ..., nr). Returns (drop, s*)."""
-        q = st["f"] * (-D[0] + lk.code4p(st["a0"], -D[0], -D[1], -D[2], xp=np))
+        q = st["f"] * (-D[0] + lk.code4p(st["a0"], -D[0], -D[1], -D[2])[0])
         wq = q * st["w"]
         gs = -2.0 * wq @ st["r"]
         hss = 2.0 * np.sum(wq * q, axis=-1)
