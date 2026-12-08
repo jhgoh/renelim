@@ -22,13 +22,12 @@ The previous RooFit/RooStats implementation is kept at tag
   $\cos^4\theta_{14}$ factor on the $\theta_{13}$ term is dropped (~1e-6 at 23 m).
 - **Statistical model.** A HistFactory model (`renelim/model.py`, pyhf):
   sample `reactor` ($T_0$) and sample `deficit` ($-D$, normfactor `s` in [0, 1]);
-  shared nuisances `norm` (normsys) and `escale` (histosys). `renelim/likelihood.py`
-  evaluates the same likelihood in jax with $D$ as an input (tests check it
-  against pyhf), so one compiled function serves every $\Delta m^2_{41}$.
+  shared nuisances `norm` (normsys) and `escale` (histosys). A model is built
+  for any $\Delta m^2_{41}$ on demand (about 1 ms) and cached; all likelihood
+  values and fits come from pyhf (numpy backend, Minuit).
   $D$ is stored on a log-uniform grid of 2000 points (0.05–10 eV$^2$) and
   interpolated linearly in $\log\Delta m^2_{41}$; `scripts/check_templates.py`
   gives the interpolation error (max $\Delta\chi^2 \approx 4\times10^{-3}$ at $s=1$).
-  Fits use Minuit (iminuit) with jax gradients.
 - **Test statistic.**
   $\Delta\chi^2(s_0,\Delta m^2) = 2\mathrm{NLL}(s_0,\Delta m^2)
   - \min 2\mathrm{NLL}$ with nuisances profiled. The minimum runs over
@@ -58,9 +57,8 @@ data/*.yaml              flux (Huber, Mueller) and IBD cross-section tables
 renelim/physics.py       interpolation and analytic bin integrals
 renelim/geometry.py      baseline distributions
 renelim/response.py      Gaussian prompt-energy response
-renelim/templates.py     T0 and D(dm41) templates
+renelim/templates.py     T0 and D(dm41) templates, interpolation in dm41
 renelim/model.py         pyhf workspace (reference model)
-renelim/likelihood.py    same likelihood in jax, D(dm41) interpolation
 renelim/stats.py         fits, dm41 profiling, Asimov scan, FC toys
 scripts/                 command-line steps (below)
 tests/                   pytest checks of integrals, response, templates, pyhf model
@@ -68,12 +66,16 @@ tests/                   pytest checks of integrals, response, templates, pyhf m
 
 ## Running
 
-```bash
-python -m venv --system-site-packages ~/.venvs/renelim
-~/.venvs/renelim/bin/pip install -e '.[test]'
-~/.venvs/renelim/bin/python -m pytest -q tests
+renelim uses the renesim `ratpac4` environment (`config/conda/ratpac4.yml` in
+renesim), shared with reneAT. It needs `pyhf` and `iminuit` in that environment.
 
-P=~/.venvs/renelim/bin/python
+```bash
+mamba activate /path/to/envs/ratpac4
+source /path/to/renelim/setup.sh       # PYTHONPATH
+cd /path/to/renelim
+python -m pytest -q tests
+
+P=python
 $P scripts/make_templates.py           # results/templates.npz (~3 min)
 $P scripts/check_templates.py          # D(dm41) interpolation error
 $P scripts/scan.py                     # results/scan.npz (Asimov, adaptive dm41)

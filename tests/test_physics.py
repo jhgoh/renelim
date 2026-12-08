@@ -72,28 +72,18 @@ def test_high_dm_averages_to_half(tpl):
     assert frac == pytest.approx(0.5, abs=0.01)
 
 
-@pytest.mark.parametrize("idm", [0, 20, 40])
-def test_likelihood_matches_pyhf(tpl, idm):
-    """jax 2NLL and expected rates equal the pyhf model, inside and outside
-    |alpha| < 1 (code4 / code4p polynomial and extrapolation regions)."""
-    from renelim import likelihood as lk
-    from renelim.model import make_model
-    D = tpl["D"][:, idm]
-    m = make_model(tpl["T0"], D, 0.05)
-    assert tuple(m.config.par_order) == lk.PAR_NAMES
-    nc = (1.05, 0.95, lk.code4_coeffs(1.05, 0.95))
-    rng = np.random.default_rng(idm)
-    for p in ([0.0, 0.0, 0.0], [0.3, 0.1, -0.4], [1.7, 0.5, -2.2], [-1.3, 1.0, 1.4]):
-        p = np.array(p)
-        assert np.allclose(lk.f_expected(p, tpl["T0"], D, nc), m.expected_actualdata(p), rtol=1e-12)
-        n = rng.poisson(m.expected_actualdata(p)).astype(float)
-        aux = rng.normal(size=2)
-        ref = -2 * float(m.logpdf(p, np.concatenate([n, aux]))[0])
-        assert float(lk.f_twice_nll(p, n, aux, tpl["T0"], D, nc)) == pytest.approx(ref, rel=1e-12)
+def test_model_expected_matches_templates(tpl):
+    """pyhf rates equal T0 - s D, also between template grid points."""
+    from renelim.stats import Analysis
+    A = Analysis(tpl, 0.05)
+    for dm in (tpl["dm41"][0], 0.7, tpl["dm41"][20], 9.0):
+        D = A.tset.D_at(dm)
+        for s in (0.0, 0.1, 1.0):
+            assert np.allclose(A.expected([0.0, s, 0.0], dm), tpl["T0"][0] - s * D[0], rtol=1e-10)
 
 
 def test_template_interpolation_hits_grid(tpl):
-    from renelim.likelihood import TemplateSet
+    from renelim.templates import TemplateSet
     ts = TemplateSet(tpl)
     for i in (0, 7, 40):
         assert np.allclose(ts.D_at(ts.dm[i]), tpl["D"][:, i], rtol=1e-10)

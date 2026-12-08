@@ -1,5 +1,9 @@
 """Fits, dm41 profiling, Asimov scan, FC toys and pseudo-experiments.
 
+All likelihood values and fits come from pyhf (numpy backend, Minuit):
+one HistFactory model per dm41 (renelim.model), built on demand from the
+templates interpolated in log dm41 and cached.
+
 Test statistic at (s0, dm) for data x:
   dchi2_2d(s0, dm)     = 2NLL(x | s0, dm) - min over (s, dm') of 2NLL(x | s, dm')
   dchi2_raster(s0, dm) = 2NLL(x | s0, dm) - min over s of 2NLL(x | s, dm)
@@ -7,73 +11,90 @@ nuisances always profiled, s in [0, 1], dm' over the template range.
 
 The minimum over dm' is found in three steps:
   1. at the s = 0 fit, a quadratic (Gauss-Newton) approximation of 2NLL,
-     profiled over s and nuisances, is evaluated on the whole template grid;
+     profiled over s and nuisances, is evaluated on the whole template grid
+     (a search aid only; it takes the escale shift of the deficit as linear);
   2. its lowest `k` local minima are refined in log dm (Brent, same
-     approximation, templates interpolated);
-  3. Minuit fits at the refined points; the minimum of these, the s = 0 fit
-     and any other fit done on the same data is taken.
-scripts/check_globalmin.py compares this with brute-force Minuit fits.
+     approximation) and fitted with pyhf;
+  3. Brent with pyhf fits over the basin of the best one. A second pass
+     expands around the best fit. The minimum of all fits on the data is taken.
+scripts/check_globalmin.py compares this with brute-force fits.
 """
+import logging
+from collections import OrderedDict
+
 import numpy as np
-from iminuit import Minuit
+import pyhf
 from scipy.optimize import brentq, minimize_scalar
 
-from . import likelihood as lk
+from .model import make_model
+from .templates import TemplateSet
 
+logging.getLogger("pyhf").setLevel(logging.CRITICAL)
+
+PAR_NAMES = ("escale", "s", "norm")
+IES, IS, INORM = 0, 1, 2
 S_INITS = (0.0, 0.03, 0.3)
 
 
 class Analysis:
-    def __init__(self, tpl, norm, tol=0.01):
-        self.tset = lk.TemplateSet(tpl)
+    def __init__(self, tpl, norm, tol=0.01, cache=512):
+        self.tset = TemplateSet(tpl)
         self.T0 = self.tset.T0
-        self.nc = (1.0 + norm, 1.0 - norm, lk.code4_coeffs(1.0 + norm, 1.0 - norm))
-        self.tol = tol
+        self.norm = norm
         self.nfail = 0
         self.nfit = 0
+        self._models = OrderedDict()
+        self._cache = cache
+        pyhf.set_backend("numpy", pyhf.optimize.minuit_optimizer(tolerance=tol))
+        assert tuple(self.model(1.0).config.par_order) == PAR_NAMES
 
     # ---------------- model
+    def model(self, dm):
+        """pyhf model at dm41 (templates interpolated in log dm), cached."""
+        key = float(dm)
+        m = self._models.get(key)
+        if m is None:
+            m = make_model(self.T0, self.tset.D_at(key), self.norm)
+            self._models[key] = m
+            if len(self._models) > self._cache:
+                self._models.popitem(last=False)
+        else:
+            self._models.move_to_end(key)
+        return m
+
     def expected(self, pars, dm):
-        return np.asarray(lk.f_expected(np.asarray(pars, float), self.T0,
-                                        self.tset.D_at(dm), self.nc))
+        return np.asarray(self.model(dm).expected_actualdata(np.asarray(pars, float)))
 
     def asimov(self, s=0.0, dm=1.0):
-        pars = np.array([0.0, s, 0.0])
-        return self.expected(pars, dm), np.zeros(2)
+        return self.expected([0.0, s, 0.0], dm), np.zeros(2)
 
     def sample(self, pars, dm, ntoys, rng):
-        """Toys (main, aux): Poisson main data, aux ~ N(nuisance, 1)."""
+        """Toys (main, aux): Poisson main data, aux ~ N(nuisance, 1), as the
+        pyhf model pdf; own generator for reproducible seeds."""
         lam = self.expected(pars, dm)
         n = rng.poisson(lam, size=(ntoys, lam.size)).astype(float)
-        aux = rng.normal(np.array([pars[lk.IES], pars[lk.INORM]]), 1.0, size=(ntoys, 2))
+        aux = rng.normal(np.array([pars[IES], pars[INORM]]), 1.0, size=(ntoys, 2))
         return list(zip(n, aux))
 
-    # ---------------- Minuit fits
-    def _migrad(self, data, D, x0, fix_s, strategy):
-        n, aux = data
-        f = lambda x: float(lk.f_twice_nll(x, n, aux, self.T0, D, self.nc))  # noqa: E731
-        g = lambda x: np.asarray(lk.g_twice_nll(x, n, aux, self.T0, D, self.nc))  # noqa: E731
-        m = Minuit(f, np.asarray(x0, float), grad=g, name=lk.PAR_NAMES)
-        m.errordef = Minuit.LEAST_SQUARES
-        m.limits = lk.BOUNDS
-        m.tol = self.tol
-        m.strategy = strategy
-        m.fixed["s"] = fix_s
-        m.migrad()
-        self.nfit += 1
-        return m.valid, m.fval, np.array(m.values)
-
+    # ---------------- fits
     def fit(self, data, dm, s=None, s_inits=S_INITS):
         """(2NLL, pars) at fixed dm; s fixed if given, else free in [0, 1]."""
-        D = self.tset.D_at(dm)
-        inits = (s,) if s is not None else s_inits
+        m = self.model(dm)
+        x = np.concatenate(data)
         cands = []
-        for strategy in (0, 1):
-            for si in inits:
-                ok, fval, pars = self._migrad(data, D, [0.0, si, 0.0], s is not None, strategy)
-                if ok:
-                    return fval, pars
-                cands.append((fval, pars))
+        for si in ((s,) if s is not None else s_inits):
+            init = m.config.suggested_init()
+            init[IS] = si
+            try:
+                self.nfit += 1
+                if s is None:
+                    pars, F = pyhf.infer.mle.fit(x, m, init_pars=init, return_fitted_val=True)
+                else:
+                    pars, F = pyhf.infer.mle.fixed_poi_fit(s, x, m, init_pars=init,
+                                                           return_fitted_val=True)
+                return float(F), np.asarray(pars)
+            except pyhf.exceptions.FailedMinimization as e:
+                cands.append((float(e.result.fun), np.asarray(e.result.x, dtype=float)))
         self.nfail += 1
         return min(cands, key=lambda c: c[0])
 
@@ -83,14 +104,19 @@ class Analysis:
     # ---------------- dm41 profiling
     def _screen_setup(self, data, pars0, lam_w=None):
         """Quadratic approximation of 2NLL in (s, nuisances), expanded at s = 0
-        and the nuisances of pars0; weights 1/lam_w (default: s = 0 rate)."""
+        and the nuisances of pars0; weights 1/lam_w (default: s = 0 rate).
+        Rates and their nuisance derivatives come from the pyhf model."""
         n, aux = data
-        a0, b0 = pars0[lk.IES], pars0[lk.INORM]
-        lam0 = self.expected([a0, 0.0, b0], self.tset.dm[0])
-        Jn = np.asarray(lk.j_nuis(np.array([a0, b0]), self.T0, self.tset.D[:, 0], self.nc))  # (nr, 2)
+        a0, b0 = pars0[IES], pars0[INORM]
+        dm0 = self.tset.dm[0]
+        lam0 = self.expected([a0, 0.0, b0], dm0)
+        f = float(np.mean(lam0 / self.expected([a0, 0.0, 0.0], dm0)))  # norm factor
+        h = 1e-4
+        Jn = np.stack([(self.expected([a0 + h, 0.0, b0], dm0) - self.expected([a0 - h, 0.0, b0], dm0)) / (2 * h),
+                       (self.expected([a0, 0.0, b0 + h], dm0) - self.expected([a0, 0.0, b0 - h], dm0)) / (2 * h)],
+                      axis=1)
         w = 1.0 / (lam0 if lam_w is None else lam_w)
         r = n - lam0
-        f = float(lk.code4(b0, *self.nc, xp=np))
         Hnn = 2.0 * (Jn.T * w) @ Jn + 2.0 * np.eye(2)
         gn = -2.0 * (Jn.T @ (w * r)) + 2.0 * (np.array([a0, b0]) - aux)
         Hinv = np.linalg.inv(Hnn)
@@ -100,7 +126,9 @@ class Analysis:
     def _screen(self, st, D):
         """Approximate 2NLL drop from the s = 0 fit, profiled over s and nuisances,
         for deficit templates D (3, ..., nr). Returns (drop, s*)."""
-        q = st["f"] * (-D[0] + lk.code4p(st["a0"], -D[0], -D[1], -D[2], xp=np))
+        a = st["a0"]
+        shift = a * (D[1] - D[0]) if a >= 0 else a * (D[0] - D[2])  # linear escale shift
+        q = -st["f"] * (D[0] + shift)
         wq = q * st["w"]
         gs = -2.0 * wq @ st["r"]
         hss = 2.0 * np.sum(wq * q, axis=-1)
@@ -153,7 +181,7 @@ class Analysis:
             s0 = float(self._screen(st, self.tset.D_at(dm))[1])
             F, pars = self.fit(data, dm, s_inits=(s0, 0.0, 0.3))
             if F < best[0]:
-                best, best_peak = (F, dm, pars[lk.IS], pars), i
+                best, best_peak = (F, dm, pars[IS], pars), i
         if best_peak is not None:
             # the approximation can misplace the minimum when s is large:
             # Brent with Minuit fits over the basin of the best peak
@@ -165,14 +193,14 @@ class Analysis:
             last = [best[3]]
 
             def full(x):
-                F, pars = self.fit(data, float(np.exp(x)), s_inits=(last[0][lk.IS], 0.0, 0.3))
+                F, pars = self.fit(data, float(np.exp(x)), s_inits=(last[0][IS], 0.0, 0.3))
                 last[0] = pars
                 return F
             res = minimize_scalar(full, bounds=(ldm[jl], ldm[jr]), method="bounded",
                                   options={"xatol": 0.3 * self.tset.step})
             if res.fun < best[0]:
-                F, pars = self.fit(data, float(np.exp(res.x)), s_inits=(last[0][lk.IS], 0.0, 0.3))
-                best = (F, float(np.exp(res.x)), pars[lk.IS], pars)
+                F, pars = self.fit(data, float(np.exp(res.x)), s_inits=(last[0][IS], 0.0, 0.3))
+                best = (F, float(np.exp(res.x)), pars[IS], pars)
         return best
 
     # ---------------- Asimov scan

@@ -2,8 +2,7 @@
 
 Samples: "reactor" = T0, "deficit" = -D(dm41) scaled by normfactor "s".
 The deficit sample is negative by construction; the total T0 - s D stays
-positive for s in [0, 1]. renelim.likelihood evaluates the same likelihood
-with D(dm41) as an input; tests/ check that the two agree.
+positive for s in [0, 1]. renelim.stats builds one model per dm41 on demand.
 """
 import pyhf
 

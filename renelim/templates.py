@@ -106,6 +106,30 @@ def build_templates(cfg):
     }
 
 
+class TemplateSet:
+    """T0 and D on a log-uniform dm41 grid; D linear in log dm in between."""
+
+    def __init__(self, tpl):
+        self.T0 = np.asarray(tpl["T0"], dtype=float)
+        self.dm = np.asarray(tpl["dm41"], dtype=float)
+        self.D = np.asarray(tpl["D"], dtype=float)  # (3, ndm, nreco)
+        self.ldm = np.log(self.dm)
+        step = np.diff(self.ldm)
+        assert np.allclose(step, step[0], rtol=1e-6), "dm41 grid must be log-uniform"
+        self.step = step[0]
+
+    @property
+    def dm_range(self):
+        return self.dm[0], self.dm[-1]
+
+    def D_at(self, dm):
+        """D at one or more dm41 values: (3, nreco) or (3, len(dm), nreco)."""
+        x = (np.log(dm) - self.ldm[0]) / self.step
+        i = np.clip(np.floor(x).astype(int), 0, len(self.dm) - 2)
+        w = np.clip(x - i, 0.0, 1.0)
+        return (1 - w)[..., None] * self.D[:, i] + w[..., None] * self.D[:, i + 1]
+
+
 def save_templates(path, tpl):
     np.savez_compressed(path, **tpl)
 
