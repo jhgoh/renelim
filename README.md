@@ -57,7 +57,7 @@ config.yaml              입력값; PLACEHOLDER 표시된 값은 RENE 측정값�
 data/*.yaml              flux(Huber, Mueller)와 IBD 단면적 표
 renelim/physics.py       보간과 bin 해석 적분
 renelim/geometry.py      baseline 분포
-renelim/response.py      가우시안 prompt 에너지 응답
+renelim/response.py      prompt 에너지 응답: 가우시안 또는 MC 응답 행렬(npz)
 renelim/templates.py     T0, D(dm41) 템플릿과 dm41 보간
 renelim/model.py         pyhf workspace(기준 모델)
 renelim/stats.py         fit, dm41 profiling, Asimov 스캔, FC toy
@@ -90,7 +90,7 @@ $P scripts/check_globalmin.py          # 선택: dm41 최솟값을 brute force�
 
 ## 현재 테스트 설정의 한계
 
-- 배경이 없고 응답은 가우시안입니다. 검출기, 효율, exposure, 계통오차 크기는
+- 배경이 없습니다. 응답은 기본이 가우시안이고, MC 응답 행렬(현재 MC만, 폭은 데이터로 미확인)도 쓸 수 있습니다. 검출기, 효율, exposure, 계통오차 크기는
   placeholder입니다(`config.yaml` 참고).
 - Flux 모양(Huber–Mueller 공분산)과 MC 통계 nuisance는 아직 없습니다.
 - 기대 민감도만 계산합니다(Asimov data와 신호 없는 pseudo-experiment).

@@ -41,6 +41,20 @@ detector:
   ## Gaussian response on prompt energy E_p = E_nu - 0.782 MeV
   ## sigma(E_p) = sqrt(a^2 E_p + b^2 E_p^2 + c^2), PLACEHOLDER
   resolution: {a: 0.06, b: 0.01, c: 0.0005}
+  ## Optional gain/offset: mean = gain*E_p + offset. renesim smoke fit (2026-12-11, current MC,
+  ## Gaussian core only, low tail not included): {a: 0.085, b: 0.042, c: 0.154, gain: 0.94, offset: -0.27}
+  ## Response source: gaussian (resolution above) or matrix (npz with R, true_edges, reco_edges in
+  ## this binning; columns include window losses, not renormalised). escale shifts the reco axis.
+  response:
+    type: gaussian     ## gaussian | matrix
+    use: charge_sum    ## matrix only: key of matrices
+    matrices:
+      charge_sum: ../mc_prod/respmat_2026-12-11/response_matrix.npz      ## renesim, 508.818 NPE/MeV
+      vtx: ../mc_prod/respmat_2026-12-11/response_matrix_vtx.npz         ## reneAT vertex-corrected, MC 453.4 p.e./MeV
+  ## Both matrices (2026-12-11): current MC only. Peak position tuned to data, width NOT checked
+  ## with data (data may be wider). Nonlinearity (kB Park 2013) included, treat as shape systematic.
+  ## Prompt only: columns = prompt-window acceptance; IBD selection efficiency is separate.
+  ## PMT eff A 0.75 / B 0.90 (rounded, no specific period). Data LY drifts (~-0.5%/week).
 
 ## Core geometry and power profile, shared by all cores. PLACEHOLDER
 core:

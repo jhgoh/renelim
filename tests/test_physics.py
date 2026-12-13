@@ -4,7 +4,7 @@ from scipy.integrate import quad
 
 from renelim.config import load_config, make_edges
 from renelim.physics import K_OSC, osc_bin_integrals
-from renelim.response import gaussian_response
+from renelim.response import build_response, gaussian_response
 from renelim.templates import CoreSpectra, build_templates
 
 
@@ -61,6 +61,28 @@ def test_response_columns(cfg):
     ec = 0.5 * (te[:-1] + te[1:]) - 0.782
     inside = (ec > re[0] + 1.0) & (ec < re[-1] - 1.0)  # > 6 sigma from window edges
     assert np.allclose(col[inside], 1.0, atol=1e-6)
+
+
+def test_response_matrix_path(cfg, tmp_path):
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    res = cfg["detector"]["resolution"]
+    R = gaussian_response(te, re, res)
+    f = tmp_path / "resp.npz"
+    np.savez(f, R=R, true_edges=te, reco_edges=re)
+    mcfg = dict(cfg, _base=str(tmp_path),
+                detector=dict(cfg["detector"], response={"type": "matrix", "file": "resp.npz"}))
+    assert np.array_equal(build_response(mcfg, te, re), R)
+    # escale by shifting the reco axis ~ the Gaussian with a shifted mean
+    up = build_response(mcfg, te, re, 0.01)
+    ref = gaussian_response(te, re, res, 0.01)
+    ec = 0.5 * (te[:-1] + te[1:]) - 0.782
+    inside = (ec > 2.5) & (ec < 6.0)
+    mean = lambda M: (0.5 * (re[:-1] + re[1:])) @ M[:, inside] / M[:, inside].sum(axis=0)
+    assert np.allclose(mean(up), mean(ref), atol=2e-3)
+    np.savez(f, R=R, true_edges=te, reco_edges=re + 0.05)
+    with pytest.raises(ValueError, match="reco_edges"):
+        build_response(mcfg, te, re)
 
 
 def test_full_oscillation_positive(tpl):
