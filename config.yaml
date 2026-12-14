@@ -49,8 +49,10 @@ detector:
     type: gaussian     ## gaussian | matrix
     use: charge_sum    ## matrix only: key of matrices
     matrices:
-      charge_sum: ../mc_prod/respmat_2026-12-11/response_matrix.npz      ## renesim, 508.818 NPE/MeV
-      vtx: ../mc_prod/respmat_2026-12-11/response_matrix_vtx.npz         ## reneAT vertex-corrected, MC 453.4 p.e./MeV
+      charge_sum: ../mc_prod/respmat_2026-12-11/response_matrix_wide.npz      ## renesim, 508.818 NPE/MeV
+      vtx: ../mc_prod/respmat_2026-12-11/response_matrix_vtx_wide.npz         ## reneAT vertex-corrected, MC 453.4 p.e./MeV
+  ## *_wide: reco 1.0-8.0 MeV (window cut after the energy-scale shift); identical to the
+  ## 1.6-7.0 matrices inside the window.
   ## Both matrices (2026-12-11): current MC only. Peak position tuned to data, width NOT checked
   ## with data (data may be wider). Nonlinearity (kB Park 2013) included, treat as shape systematic.
   ## Prompt only: columns = prompt-window acceptance; IBD selection efficiency is separate.

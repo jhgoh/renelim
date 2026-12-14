@@ -136,3 +136,22 @@ def test_scale_reco_window_edges(cfg, escale):
     got = scale_reco(R, re, escale) @ w
     ref = gaussian_response(te, re, res, escale) @ w
     assert np.allclose(got[[0, 1, -2, -1]], ref[[0, 1, -2, -1]], rtol=0.02)
+
+
+def test_wide_reco_matrix(cfg, tmp_path):
+    """A matrix on a wider reco axis: the window rows without a shift, and the exact
+    Gaussian edge bins with one (events from outside the window come in)."""
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    wide = np.round(np.arange(re[0] - 0.6, re[-1] + 1.0 + 1e-9, re[1] - re[0]), 10)
+    res = cfg["detector"]["resolution"]
+    f = tmp_path / "wide.npz"
+    np.savez(f, R=gaussian_response(te, wide, res), true_edges=te, reco_edges=wide)
+    mcfg = dict(cfg, _base=str(tmp_path),
+                detector=dict(cfg["detector"], response={"type": "matrix", "file": "wide.npz"}))
+    assert np.allclose(build_response(mcfg, te, re), gaussian_response(te, re, res), rtol=0, atol=1e-12)
+    ec = 0.5 * (te[:-1] + te[1:])
+    w = (ec - 1.8) ** 2 * np.exp(-0.75 * ec)
+    for es in (0.01, -0.01):
+        got, ref = build_response(mcfg, te, re, es) @ w, gaussian_response(te, re, res, es) @ w
+        assert np.allclose(got[[0, -1]], ref[[0, -1]], rtol=8e-3)   # in-bin uniform spreading

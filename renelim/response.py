@@ -5,7 +5,9 @@ renormalised: events leaving the reco range are lost, as in a real
 selection window. Two sources (detector.response.type in the config):
   gaussian  analytic, detector.resolution {a, b, c[, gain, offset]}
   matrix    MC matrix from an npz file (keys R, true_edges, reco_edges):
-            response.file, or response.matrices[response.use]
+            response.file, or response.matrices[response.use]. Its reco axis may
+            be wider than the config window (recommended): the energy scale is
+            applied on the full axis, then the window is cut
 """
 import os
 
@@ -32,17 +34,25 @@ def gaussian_response(true_edges, reco_edges, res, escale=0.0):
 
 
 def load_response_matrix(path, true_edges, reco_edges, atol=1e-6):
-    """R from an npz file; its edges must equal the config binning."""
+    """R and its reco edges from an npz file. The true edges must equal the config
+    binning; the reco edges must equal it or contain it as a run of the same bins
+    (a wider axis, so that an energy-scale shift takes in events from outside the
+    window). Returns R, its reco edges and the row slice of the config window."""
     with np.load(path) as f:
-        R, te, re = f["R"], f["true_edges"], f["reco_edges"]
-    for name, got, want in (("true_edges", te, true_edges), ("reco_edges", re, reco_edges)):
-        if got.shape != want.shape or not np.allclose(got, want, rtol=0, atol=atol):
-            raise ValueError(f"{path}: {name} differ from the config binning "
-                             f"({got.size - 1} bins {got[0]}-{got[-1]} vs "
-                             f"{want.size - 1} bins {want[0]}-{want[-1]})")
+        R, te, re = np.asarray(f["R"], float), f["true_edges"], f["reco_edges"]
+    if te.shape != true_edges.shape or not np.allclose(te, true_edges, rtol=0, atol=atol):
+        raise ValueError(f"{path}: true_edges differ from the config binning "
+                         f"({te.size - 1} bins {te[0]}-{te[-1]} vs "
+                         f"{true_edges.size - 1} bins {true_edges[0]}-{true_edges[-1]})")
     if R.shape != (re.size - 1, te.size - 1):
         raise ValueError(f"{path}: R shape {R.shape}, expected {(re.size - 1, te.size - 1)}")
-    return np.asarray(R, float)
+    i = int(np.argmin(np.abs(re - reco_edges[0])))
+    rows = slice(i, i + reco_edges.size - 1)
+    if i + reco_edges.size > re.size or not np.allclose(re[i:i + reco_edges.size], reco_edges,
+                                                        rtol=0, atol=atol):
+        raise ValueError(f"{path}: reco_edges ({re.size - 1} bins {re[0]}-{re[-1]}) do not contain "
+                         f"the config binning ({reco_edges.size - 1} bins {reco_edges[0]}-{reco_edges[-1]})")
+    return R, re, rows
 
 
 def _extrapolate(edge, inner, k):
@@ -96,6 +106,6 @@ def build_response(cfg, true_edges, reco_edges, escale=0.0):
     if kind == "matrix":
         f = rcfg.get("file") or rcfg["matrices"][rcfg["use"]]
         path = os.path.join(cfg.get("_base", "."), os.path.expanduser(f))
-        R = load_response_matrix(path, true_edges, reco_edges)
-        return scale_reco(R, reco_edges, escale)
+        R, re, rows = load_response_matrix(path, true_edges, reco_edges)
+        return scale_reco(R, re, escale)[rows]   # shift on the full axis, then cut the window
     raise ValueError(f"detector.response.type {kind!r}: gaussian or matrix")
