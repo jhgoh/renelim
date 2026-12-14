@@ -120,3 +120,19 @@ def test_global_min_not_above_grid_fits(tpl):
         x = A.sample(np.array([0.0, s0, 0.0]), dm, 1, rng)[0]
         F = min(A.fit(x, d)[0] for d in A.tset.dm)
         assert A.global_min(x)[0] <= F + 1e-3
+
+
+@pytest.mark.parametrize("escale", [0.01, -0.01])
+def test_scale_reco_window_edges(cfg, escale):
+    """A matrix filled up to both ends of the reco window: the scaled edge bins take
+    in what the Gaussian would bring in from outside the window."""
+    from renelim.response import scale_reco
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    res = cfg["detector"]["resolution"]
+    R = gaussian_response(te, re, res)
+    ec = 0.5 * (te[:-1] + te[1:])
+    w = (ec - 1.8) ** 2 * np.exp(-0.75 * ec)   # reactor-like spectrum
+    got = scale_reco(R, re, escale) @ w
+    ref = gaussian_response(te, re, res, escale) @ w
+    assert np.allclose(got[[0, 1, -2, -1]], ref[[0, 1, -2, -1]], rtol=0.02)

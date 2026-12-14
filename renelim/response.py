@@ -45,33 +45,44 @@ def load_response_matrix(path, true_edges, reco_edges, atol=1e-6):
     return np.asarray(R, float)
 
 
+def _extrapolate(edge, inner, k):
+    """k rows beyond an edge row: edge * (edge / inner)^j, j = 1..k, ratio capped at 1."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.where(inner > 0, edge / inner, 1.0)
+    q = np.clip(q, 0.0, 1.0)
+    return edge[None, :] * q[None, :] ** np.arange(1, k + 1)[:, None]
+
+
 def scale_reco(R, reco_edges, escale):
     """Shift the reco axis of R by E -> E (1 + escale).
 
     The content of each reco bin is spread uniformly over its scaled image and
-    rebinned. Rows that are empty at the ends of R (a matrix that stops at the
-    selection window) are not used as zero density: the outermost filled row is
-    repeated one bin outwards, so a scaled window edge takes in what it would
-    from just outside.
+    rebinned. Beyond the outermost filled rows (the ends of the reco axis, or empty
+    rows of a matrix that stops at the selection window) each column is extrapolated
+    log-linearly from its two outermost rows (flat where that would grow), over as
+    many bins as the shift needs, so a scaled edge takes in what it would from just
+    outside. Nothing is put outside the original filled rows.
     """
     if escale == 0.0:
         return R.copy()
     filled = np.flatnonzero(R.sum(axis=1) > 0)
-    Rp = R.copy()
-    if filled.size:
-        i0, i1 = filled[0], filled[-1]
-        if i0 > 0:
-            Rp[i0 - 1] = R[i0]
-        if i1 < R.shape[0] - 1:
-            Rp[i1 + 1] = R[i1]
-    lo, hi = reco_edges[:-1] * (1 + escale), reco_edges[1:] * (1 + escale)
+    if not filled.size:
+        return R.copy()
+    i0, i1 = filled[0], filled[-1]
+    e = reco_edges[i0:i1 + 2]
+    w0, w1 = e[1] - e[0], e[-1] - e[-2]
+    shift = abs(escale) * max(abs(e[0]), abs(e[-1])) / min(1.0, 1.0 + escale)
+    k0, k1 = int(np.ceil(shift / w0)) + 1, int(np.ceil(shift / w1)) + 1
+    ext = np.concatenate([e[0] - w0 * np.arange(k0, 0, -1), e, e[-1] + w1 * np.arange(1, k1 + 1)])
+    Rp = np.vstack([_extrapolate(R[i0], R[i0 + 1] if i1 > i0 else R[i0], k0)[::-1],
+                    R[i0:i1 + 1], _extrapolate(R[i1], R[i1 - 1] if i1 > i0 else R[i1], k1)])
+    lo, hi = ext[:-1] * (1 + escale), ext[1:] * (1 + escale)
     a = np.maximum(lo[:, None], reco_edges[None, :-1])
     b = np.minimum(hi[:, None], reco_edges[None, 1:])
-    W = np.clip(b - a, 0, None) / (hi - lo)[:, None]   # W[r_old, r_new]
+    W = np.clip(b - a, 0, None) / (hi - lo)[:, None]   # W[r_ext, r_new]
     out = W.T @ Rp
-    if filled.size:   # nothing outside the original filled rows
-        out[:filled[0]] = 0.0
-        out[filled[-1] + 1:] = 0.0
+    out[:i0] = 0.0
+    out[i1 + 1:] = 0.0
     return out
 
 
