@@ -13,7 +13,7 @@ from .config import load_table, make_edges, make_grid
 from .geometry import baseline_distribution
 from .physics import (K_OSC, envelope_bin_integrals, interp_lin, interp_loglin,
                       osc_bin_integrals)
-from .response import gaussian_response
+from .response import build_response
 
 MEV_TO_J = 1.602176634e-13
 XSEC_UNIT = 1e-41  # cm^2
@@ -71,9 +71,8 @@ class DeficitTemplates:
         bcfg = cfg["binning"]
         self.true_edges = make_edges(bcfg["true_energy"])
         self.reco_edges = make_edges(bcfg["prompt_energy"])
-        res = cfg["detector"]["resolution"]
         es = cfg["systematics"]["escale"]
-        self.resp = np.stack([gaussian_response(self.true_edges, self.reco_edges, res, e)
+        self.resp = np.stack([build_response(cfg, self.true_edges, self.reco_edges, e)
                               for e in (0.0, +es, -es)])  # nominal, up, down
         self.cores = [CoreSpectra(cfg, r, self.true_edges, seed=i + 1)
                       for i, r in enumerate(cfg["reactors"])]

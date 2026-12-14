@@ -4,7 +4,7 @@ from scipy.integrate import quad
 
 from renelim.config import load_config, make_edges
 from renelim.physics import K_OSC, osc_bin_integrals
-from renelim.response import gaussian_response
+from renelim.response import build_response, gaussian_response
 from renelim.templates import CoreSpectra, build_templates
 
 
@@ -63,6 +63,28 @@ def test_response_columns(cfg):
     assert np.allclose(col[inside], 1.0, atol=1e-6)
 
 
+def test_response_matrix_path(cfg, tmp_path):
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    res = cfg["detector"]["resolution"]
+    R = gaussian_response(te, re, res)
+    f = tmp_path / "resp.npz"
+    np.savez(f, R=R, true_edges=te, reco_edges=re)
+    mcfg = dict(cfg, _base=str(tmp_path),
+                detector=dict(cfg["detector"], response={"type": "matrix", "file": "resp.npz"}))
+    assert np.array_equal(build_response(mcfg, te, re), R)
+    # escale by shifting the reco axis ~ the Gaussian with a shifted mean
+    up = build_response(mcfg, te, re, 0.01)
+    ref = gaussian_response(te, re, res, 0.01)
+    ec = 0.5 * (te[:-1] + te[1:]) - 0.782
+    inside = (ec > 2.5) & (ec < 6.0)
+    mean = lambda M: (0.5 * (re[:-1] + re[1:])) @ M[:, inside] / M[:, inside].sum(axis=0)
+    assert np.allclose(mean(up), mean(ref), atol=2e-3)
+    np.savez(f, R=R, true_edges=te, reco_edges=re + 0.05)
+    with pytest.raises(ValueError, match="reco_edges"):
+        build_response(mcfg, te, re)
+
+
 def test_full_oscillation_positive(tpl):
     assert np.all(tpl["T0"][0] - tpl["D"][0] > 0)
 
@@ -98,3 +120,38 @@ def test_global_min_not_above_grid_fits(tpl):
         x = A.sample(np.array([0.0, s0, 0.0]), dm, 1, rng)[0]
         F = min(A.fit(x, d)[0] for d in A.tset.dm)
         assert A.global_min(x)[0] <= F + 1e-3
+
+
+@pytest.mark.parametrize("escale", [0.01, -0.01])
+def test_scale_reco_window_edges(cfg, escale):
+    """A matrix filled up to both ends of the reco window: the scaled edge bins take
+    in what the Gaussian would bring in from outside the window."""
+    from renelim.response import scale_reco
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    res = cfg["detector"]["resolution"]
+    R = gaussian_response(te, re, res)
+    ec = 0.5 * (te[:-1] + te[1:])
+    w = (ec - 1.8) ** 2 * np.exp(-0.75 * ec)   # reactor-like spectrum
+    got = scale_reco(R, re, escale) @ w
+    ref = gaussian_response(te, re, res, escale) @ w
+    assert np.allclose(got[[0, 1, -2, -1]], ref[[0, 1, -2, -1]], rtol=0.02)
+
+
+def test_wide_reco_matrix(cfg, tmp_path):
+    """A matrix on a wider reco axis: the window rows without a shift, and the exact
+    Gaussian edge bins with one (events from outside the window come in)."""
+    b = cfg["binning"]
+    te, re = make_edges(b["true_energy"]), make_edges(b["prompt_energy"])
+    wide = np.round(np.arange(re[0] - 0.6, re[-1] + 1.0 + 1e-9, re[1] - re[0]), 10)
+    res = cfg["detector"]["resolution"]
+    f = tmp_path / "wide.npz"
+    np.savez(f, R=gaussian_response(te, wide, res), true_edges=te, reco_edges=wide)
+    mcfg = dict(cfg, _base=str(tmp_path),
+                detector=dict(cfg["detector"], response={"type": "matrix", "file": "wide.npz"}))
+    assert np.allclose(build_response(mcfg, te, re), gaussian_response(te, re, res), rtol=0, atol=1e-12)
+    ec = 0.5 * (te[:-1] + te[1:])
+    w = (ec - 1.8) ** 2 * np.exp(-0.75 * ec)
+    for es in (0.01, -0.01):
+        got, ref = build_response(mcfg, te, re, es) @ w, gaussian_response(te, re, res, es) @ w
+        assert np.allclose(got[[0, -1]], ref[[0, -1]], rtol=8e-3)   # in-bin uniform spreading
